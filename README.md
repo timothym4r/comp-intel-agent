@@ -288,6 +288,12 @@ http://127.0.0.1:8000
 
 Because extraction now auto-refreshes SQLite by default, a separate manual DB load step is usually not required in the normal API flow.
 
+To reproduce the examples in this README with the included sample dataset:
+
+```bash
+cp -R data/raw_example/. data/raw/
+```
+
 ## Docker
 
 ### Run With Docker
@@ -413,14 +419,34 @@ If these values are left blank, the system can still fall back to local or heuri
 
 ### Example Input Documents
 
-Typical inputs are unstructured competitor or market-intelligence documents placed in `data/raw/`, for example:
+This repository includes a concrete example dataset in `data/raw_example/` with these 7 files:
 
-- `google-play-mmorpg-genre-report.pdf`
+- `EN-State-of-Mobile-Game-Market-Outlook-2024-Report.pdf`
 - `State-of-Mobile-Games-in-SEA-2024-Report.pdf`
 - `analytics_competitors.md`
+- `ai_tools.md`
+- `cloud_storage.md`
+- `collaboration_tools.md`
 - `mobile_games.md`
 
+To run the pipeline locally or in Docker, copy these files into `data/raw/`.
+
 These inputs are intentionally mixed. Some are closer to competitor intelligence notes, while others are broader market reports. That is why structured extraction may be rich for some files and sparse for others.
+
+### Example Chunk Output
+
+Example row from `data/processed/chunks.jsonl` after ingestion:
+
+```json
+{
+  "chunk_id": "en-state-of-mobile-game-market-outlook-2024-report_p2_c0",
+  "file_name": "EN-State-of-Mobile-Game-Market-Outlook-2024-Report.pdf",
+  "page_number": 2,
+  "source_path": "data/raw/EN-State-of-Mobile-Game-Market-Outlook-2024-Report.pdf",
+  "image_path": null,
+  "text": "© 2024 Sensor Tower Inc. - All Rights Reserved\nSensor Tower\n—\nThis report provides an in-depth analysis of the global mobile game market for 2023 on both the App Store and Google Play, as well as the outlook for the global mobile game market from 2024 to 2028..."
+}
+```
 
 ## Example API Calls
 
@@ -450,17 +476,17 @@ Example validated extraction record written to `data/processed/extractions.jsonl
 
 ```json
 {
-  "competitor_name": "Honor of Kings",
-  "feature_name": "PvP",
+  "competitor_name": "MONOPOLY GO!",
+  "feature_name": null,
   "price": null,
   "advantages": null,
   "disadvantages": null,
-  "evidence_text": "PvP , Co-op",
-  "file_name": "State-of-Mobile-Games-in-SEA-2024-Report.pdf",
-  "page_number": 14,
-  "chunk_id": "state-of-mobile-games-in-sea-2024-report_p14_c0",
-  "image_path": "data/processed/pages/state-of-mobile-games-in-sea-2024-report/page_0014.png",
-  "confidence": 1.0,
+  "evidence_text": "the popularity of casual games such as\nMONOPOLY GO!",
+  "file_name": "EN-State-of-Mobile-Game-Market-Outlook-2024-Report.pdf",
+  "page_number": 7,
+  "chunk_id": "en-state-of-mobile-game-market-outlook-2024-report_p7_c0",
+  "image_path": null,
+  "confidence": 0.95,
   "ambiguity_flag": false
 }
 ```
@@ -476,7 +502,7 @@ curl -X POST http://127.0.0.1:8000/index
 ```bash
 curl -X POST http://127.0.0.1:8000/ask_rag \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does the report say about mobile game revenue in 2024 and 2028?","top_k":3}'
+  -d '{"question":"What are the main market trends in these reports?","top_k":8}'
 ```
 
 ### Ask With NL-to-SQL
@@ -536,6 +562,33 @@ Example grounded final answer:
 The query result is result_count = 180.
 ```
 
+Concrete `/ask_sql` example from a recent run:
+
+Request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask_sql \
+  -H "Content-Type: application/json" \
+  -d '{"question":"How many insight records are stored?"}'
+```
+
+Response:
+
+```json
+{
+  "question": "How many insight records are stored?",
+  "generated_sql": "SELECT COUNT(*) AS insight_record_count FROM competitor_insights AS ci;",
+  "validated_sql": "SELECT COUNT(*) AS insight_record_count FROM competitor_insights AS ci",
+  "rows": [
+    {
+      "insight_record_count": 160
+    }
+  ],
+  "answer": "The query result is insight_record_count = 160.",
+  "success": true
+}
+```
+
 Another concrete SQL-style example:
 
 Question:
@@ -554,13 +607,65 @@ ORDER BY ci.competitor_name ASC
 LIMIT 25
 ```
 
-Example grounded RAG-style final answer shape:
+Concrete `/ask_rag` example from a recent run:
 
-```text
-Based on the retrieved context: The report describes MMORPGs as high-retention, socially sticky games with long-term monetization potential, while also noting heavier onboarding and weaker early retention than more casual categories.
+Request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask_rag \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What are the main market trends in these reports?","top_k":8}'
 ```
 
-That answer is returned together with the retrieved chunks and provenance citations.
+Response excerpt:
+
+```json
+{
+  "question": "What are the main market trends in these reports?",
+  "answer": "The retrieved reports indicate these main market trends:\n- The mobile game market analysis covers global 2023 performance and the outlook for 2024–2028, including revenue trends and genre performance.\n- In Southeast Asia, mid-core mobile game downloads grew significantly from January to August 2024.\n- Simulation, arcade, puzzle, and lifestyle games made up 67% of total downloads in Southeast Asia.\n- Downloads of simulation, strategy, shooting, and RPG games increased by 11%, 14%, 6%, and 7%, respectively.\n- On the revenue side in Southeast Asia, strategy and RPG games together accounted for 47% of total revenue, but both declined period-over-period by 3% and 9%.\n- Sports mobile games were a standout growth area in Southeast Asia, with revenue up 39% period-over-period and reaching 9% of total mobile game revenue.\n\nThe reports also say they analyze top genres such as Puzzle, RPG, and Strategy globally, but the retrieved text does not provide more detailed global trend figures.",
+  "uncertainty_flag": true
+}
+```
+
+That response is returned together with `retrieved_chunks` and `citations`.
+
+### Example `/ask` Prompt
+
+Concrete `/ask` example from a recent run:
+
+Request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question":"How many insight records are stored?"}'
+```
+
+Response:
+
+```json
+{
+  "question": "How many insight records are stored?",
+  "selected_mode": "sql",
+  "routing_confidence": 0.75,
+  "routing_reason": "The question looks structured and table-oriented, so SQL is the safer first path.",
+  "clarification_suggested": false,
+  "answer": "The query result is insight_record_count = 160.",
+  "rag_response": null,
+  "sql_response": {
+    "question": "How many insight records are stored?",
+    "generated_sql": "SELECT COUNT(*) AS insight_record_count FROM competitor_insights AS ci;",
+    "validated_sql": "SELECT COUNT(*) AS insight_record_count FROM competitor_insights AS ci",
+    "rows": [
+      {
+        "insight_record_count": 160
+      }
+    ],
+    "answer": "The query result is insight_record_count = 160.",
+    "success": true
+  }
+}
+```
 
 ### `/ask_rag`
 
