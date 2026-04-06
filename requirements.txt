@@ -1,0 +1,12 @@
+fastapi==0.116.1
+uvicorn[standard]==0.35.0
+sqlalchemy==2.0.43
+pydantic==2.11.7
+pydantic-settings==2.10.1
+python-dotenv==1.1.1
+chromadb==1.0.20
+pypdf==5.9.0
+pypdfium2==4.30.0
+httpx==0.28.1
+langchain-core==1.2.26
+pytest==8.3.5

@@ -1,0 +1,2 @@
+"""Competitive Intelligence Agent package."""
+

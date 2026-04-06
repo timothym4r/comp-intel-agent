@@ -1,0 +1,64 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: competitive-intel-agent
+    init: true
+    ports:
+      - "${CIA_PORT:-8000}:8000"
+    environment:
+      CIA_APP_NAME: ${CIA_APP_NAME:-Competitive Intelligence Agent}
+      CIA_APP_VERSION: ${CIA_APP_VERSION:-0.1.0}
+      CIA_ENVIRONMENT: ${CIA_ENVIRONMENT:-development}
+      CIA_DEBUG: ${CIA_DEBUG:-false}
+      CIA_HOST: 0.0.0.0
+      CIA_PORT: 8000
+      CIA_LOG_LEVEL: ${CIA_LOG_LEVEL:-INFO}
+      CIA_SQLITE_URL: ${CIA_SQLITE_URL:-sqlite:///./data/competitive_intel.db}
+      CIA_CHROMA_PERSIST_DIRECTORY: ${CIA_CHROMA_PERSIST_DIRECTORY:-./data/chroma}
+      CIA_CHROMA_COLLECTION_NAME: ${CIA_CHROMA_COLLECTION_NAME:-competitive_documents}
+      CIA_RETRIEVAL_COLLECTION_NAME: ${CIA_RETRIEVAL_COLLECTION_NAME:-document_chunks}
+      CIA_RETRIEVAL_DEFAULT_TOP_K: ${CIA_RETRIEVAL_DEFAULT_TOP_K:-5}
+      CIA_EMBEDDING_PROVIDER: ${CIA_EMBEDDING_PROVIDER:-local_hash}
+      CIA_EMBEDDING_MODEL: ${CIA_EMBEDDING_MODEL:-}
+      CIA_EMBEDDING_BASE_URL: ${CIA_EMBEDDING_BASE_URL:-}
+      CIA_EMBEDDING_API_KEY: ${CIA_EMBEDDING_API_KEY:-}
+      CIA_EMBEDDING_DIMENSION: ${CIA_EMBEDDING_DIMENSION:-256}
+      CIA_RAG_PROVIDER: ${CIA_RAG_PROVIDER:-extractive}
+      CIA_RAG_MODEL: ${CIA_RAG_MODEL:-}
+      CIA_RAG_BASE_URL: ${CIA_RAG_BASE_URL:-}
+      CIA_RAG_API_KEY: ${CIA_RAG_API_KEY:-}
+      CIA_NL_SQL_PROVIDER: ${CIA_NL_SQL_PROVIDER:-rule_based}
+      CIA_NL_SQL_MODEL: ${CIA_NL_SQL_MODEL:-}
+      CIA_NL_SQL_BASE_URL: ${CIA_NL_SQL_BASE_URL:-}
+      CIA_NL_SQL_API_KEY: ${CIA_NL_SQL_API_KEY:-}
+      CIA_NL_SQL_MAX_ROWS: ${CIA_NL_SQL_MAX_ROWS:-25}
+      CIA_RAW_DATA_DIRECTORY: ${CIA_RAW_DATA_DIRECTORY:-./data/raw}
+      CIA_PROCESSED_DATA_DIRECTORY: ${CIA_PROCESSED_DATA_DIRECTORY:-./data/processed}
+      CIA_CHUNKS_OUTPUT_PATH: ${CIA_CHUNKS_OUTPUT_PATH:-./data/processed/chunks.jsonl}
+      CIA_PROCESSED_PAGES_DIRECTORY: ${CIA_PROCESSED_PAGES_DIRECTORY:-./data/processed/pages}
+      CIA_EXTRACTIONS_OUTPUT_PATH: ${CIA_EXTRACTIONS_OUTPUT_PATH:-./data/processed/extractions.jsonl}
+      CIA_INGESTION_CHUNK_SIZE: ${CIA_INGESTION_CHUNK_SIZE:-1200}
+      CIA_INGESTION_CHUNK_OVERLAP: ${CIA_INGESTION_CHUNK_OVERLAP:-150}
+      CIA_INGESTION_RENDER_DPI: ${CIA_INGESTION_RENDER_DPI:-144}
+      CIA_EXTRACTION_MAX_RECORDS_PER_CHUNK: ${CIA_EXTRACTION_MAX_RECORDS_PER_CHUNK:-5}
+      CIA_AUTO_LOAD_SQLITE_AFTER_EXTRACT: ${CIA_AUTO_LOAD_SQLITE_AFTER_EXTRACT:-true}
+      CIA_OPENAI_BASE_URL: ${CIA_OPENAI_BASE_URL:-}
+      CIA_OPENAI_API_KEY: ${CIA_OPENAI_API_KEY:-}
+      CIA_OPENAI_MODEL: ${CIA_OPENAI_MODEL:-}
+      CIA_REQUEST_TIMEOUT_SECONDS: ${CIA_REQUEST_TIMEOUT_SECONDS:-30}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
