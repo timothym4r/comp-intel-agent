@@ -221,6 +221,10 @@ class CompetitiveIntelRepository:
 
     @staticmethod
     def _insight_to_dict(row: CompetitorInsight) -> dict[str, Any]:
+        price = None
+        if row.price_value is not None:
+            normalized_value = f"{row.price_value:g}"
+            price = f"{row.price_currency} {normalized_value}".strip() if row.price_currency else normalized_value
         return {
             "id": row.id,
             "chunk_id": row.chunk_id,
@@ -228,10 +232,9 @@ class CompetitiveIntelRepository:
             "page_number": row.page_number,
             "competitor_name": row.competitor_name,
             "feature_name": row.feature_name,
-            "price_value": row.price_value,
-            "price_currency": row.price_currency,
-            "pros": row.pros,
-            "cons": row.cons,
+            "price": price,
+            "advantages": row.pros,
+            "disadvantages": row.cons,
             "evidence_text": row.evidence_text,
             "confidence": row.confidence,
             "ambiguity_flag": row.ambiguity_flag,

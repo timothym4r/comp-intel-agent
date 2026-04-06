@@ -19,6 +19,14 @@ logger = logging.getLogger(__name__)
 
 WORD_PATTERN = re.compile(r"\b[a-z0-9]{2,}\b", flags=re.IGNORECASE)
 SENTENCE_PATTERN = re.compile(r"(?<=[.!?])\s+")
+TREND_PATTERN = re.compile(
+    r"\b(increase|increased|decrease|decreased|grew|grown|growth|decline|declined|up|down|higher|lower|more than|less than|compared with|versus|vs\.?|year over year|yoy|from\b.*\bto)\b",
+    flags=re.IGNORECASE,
+)
+TREND_QUESTION_PATTERN = re.compile(
+    r"\b(trend|trends|growth|decline|forecast|outlook|change|changes|over time|increase|decrease|compared|versus|vs\.?)\b",
+    flags=re.IGNORECASE,
+)
 
 
 class OpenAICompatibleAnswerClient:
@@ -38,9 +46,9 @@ class OpenAICompatibleAnswerClient:
     def is_configured(self) -> bool:
         return all(
             [
-                self.settings.rag_base_url,
-                self.settings.rag_api_key,
-                self.settings.rag_model,
+                self._base_url,
+                self._api_key,
+                self._model,
             ]
         )
 
@@ -68,11 +76,11 @@ class OpenAICompatibleAnswerClient:
 
     def _post_chat_completion(self, context: dict[str, Any]) -> dict[str, Any]:
         headers = {
-            "Authorization": f"Bearer {self.settings.rag_api_key}",
+            "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
         payload = {
-            "model": self.settings.rag_model,
+            "model": self._model,
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": context["messages"],
@@ -80,7 +88,7 @@ class OpenAICompatibleAnswerClient:
 
         with httpx.Client(timeout=self.settings.request_timeout_seconds) as client:
             response = client.post(
-                f"{self.settings.rag_base_url.rstrip('/')}/chat/completions",
+                f"{self._base_url.rstrip('/')}/chat/completions",
                 headers=headers,
                 json=payload,
             )
@@ -99,6 +107,18 @@ class OpenAICompatibleAnswerClient:
         content = context["response"]["choices"][0]["message"]["content"]
         return self.output_parser.parse(content)
 
+    @property
+    def _base_url(self) -> str | None:
+        return self.settings.rag_base_url or self.settings.openai_base_url
+
+    @property
+    def _api_key(self) -> str | None:
+        return self.settings.rag_api_key or self.settings.openai_api_key
+
+    @property
+    def _model(self) -> str | None:
+        return self.settings.rag_model or self.settings.openai_model
+
 
 class ExtractiveAnswerSynthesizer:
     """Deterministic fallback answer synthesizer using retrieved text only."""
@@ -106,6 +126,7 @@ class ExtractiveAnswerSynthesizer:
     def answer(self, question: str, chunks: list[RetrievedChunk]) -> RagLlmResponse:
         """Build a grounded answer from overlapping chunk sentences."""
         query_terms = self._extract_terms(question)
+        is_trend_question = bool(TREND_QUESTION_PATTERN.search(question))
         ranked_sentences: list[tuple[int, str, str]] = []
 
         for chunk in chunks:
@@ -131,6 +152,8 @@ class ExtractiveAnswerSynthesizer:
         for _, chunk_id, sentence in ranked_sentences:
             if sentence in seen_sentences:
                 continue
+            if is_trend_question and not TREND_PATTERN.search(sentence):
+                continue
             selected_sentences.append(sentence)
             seen_sentences.add(sentence)
             if chunk_id not in used_chunk_ids:
@@ -138,8 +161,27 @@ class ExtractiveAnswerSynthesizer:
             if len(selected_sentences) >= 3:
                 break
 
-        answer = "Based on the retrieved context: " + " ".join(selected_sentences)
-        uncertainty_flag = len(selected_sentences) < 2
+        if not selected_sentences and is_trend_question:
+            for _, chunk_id, sentence in ranked_sentences:
+                if sentence in seen_sentences:
+                    continue
+                selected_sentences.append(sentence)
+                seen_sentences.add(sentence)
+                if chunk_id not in used_chunk_ids:
+                    used_chunk_ids.append(chunk_id)
+                if len(selected_sentences) >= 2:
+                    break
+
+        if not selected_sentences:
+            return RagLlmResponse(
+                answer="I do not have enough grounded context in the retrieved chunks to answer this confidently.",
+                uncertainty_flag=True,
+                used_chunk_ids=[],
+            )
+
+        answer_prefix = "The retrieved context indicates: " if not is_trend_question else "The retrieved context suggests: "
+        answer = answer_prefix + " ".join(selected_sentences)
+        uncertainty_flag = len(selected_sentences) < 2 or (is_trend_question and not any(TREND_PATTERN.search(sentence) for sentence in selected_sentences))
         return RagLlmResponse(
             answer=answer,
             uncertainty_flag=uncertainty_flag,

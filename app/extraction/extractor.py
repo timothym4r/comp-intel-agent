@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 import logging
 import re
@@ -26,8 +27,19 @@ FEATURE_PATTERN = re.compile(
 )
 
 
-class ChunkExtractor:
-    """Extract normalized records from a single chunk."""
+@dataclass
+class ExtractionAgentState:
+    """State passed through the agent-style extraction pipeline."""
+
+    chunk: ChunkRecord
+    strategy: str
+    observations: dict[str, bool] = field(default_factory=dict)
+    candidates: list[ExtractionCandidate] = field(default_factory=list)
+    records: list[CompetitiveIntelRecord] = field(default_factory=list)
+
+
+class ExtractionAgent:
+    """Agent-style extraction pipeline that observes, extracts, and grounds records."""
 
     def __init__(self, llm_client: ExtractionLlmClient, max_records: int) -> None:
         self.llm_client = llm_client
@@ -35,10 +47,16 @@ class ChunkExtractor:
 
     def extract_chunk(self, chunk: ChunkRecord) -> list[CompetitiveIntelRecord]:
         """Extract zero or more validated records from one chunk."""
+        return self.run(chunk)
+
+    def run(self, chunk: ChunkRecord) -> list[CompetitiveIntelRecord]:
+        """Run the full agent-style extraction flow for one chunk."""
         try:
-            if self.llm_client.is_configured:
-                return self._extract_with_llm(chunk)
-            return self._extract_with_heuristics(chunk)
+            state = self._observe_chunk(chunk)
+            state = self._propose_candidates(state)
+            state = self._review_candidates(state)
+            state = self._ground_records(state)
+            return state.records
         except Exception as exc:
             logger.exception(
                 "Chunk extraction failed",
@@ -51,29 +69,119 @@ class ChunkExtractor:
             )
             return []
 
-    def _extract_with_llm(self, chunk: ChunkRecord) -> list[CompetitiveIntelRecord]:
-        response = self.llm_client.extract_records(chunk)
-        validated: list[CompetitiveIntelRecord] = []
-
-        for candidate in response.records[: self.max_records]:
-            record = self._validate_candidate(chunk, candidate)
-            if record is not None:
-                validated.append(record)
-
+    def _observe_chunk(self, chunk: ChunkRecord) -> ExtractionAgentState:
+        """Choose an extraction strategy for the current chunk."""
+        strategy = "llm" if self.llm_client.is_configured else "heuristic"
+        lowered_text = chunk.text.lower()
+        observations = {
+            "mentions_price": bool(PRICE_CONTEXT_PATTERN.search(chunk.text)),
+            "mentions_feature_language": bool(FEATURE_PATTERN.search(chunk.text)),
+            "looks_like_market_commentary": any(
+                marker in lowered_text
+                for marker in ("revenue", "installs", "market share", "retention", "growth", "genre")
+            ),
+        }
         logger.info(
-            "Extracted records with LLM",
+            "Planned extraction strategy for chunk",
             extra={
                 "chunk_id": chunk.chunk_id,
                 "file_name": chunk.file_name,
                 "page_number": chunk.page_number,
+                "strategy": strategy,
+                "observations": observations,
+            },
+        )
+        return ExtractionAgentState(chunk=chunk, strategy=strategy, observations=observations)
+
+    def _propose_candidates(self, state: ExtractionAgentState) -> ExtractionAgentState:
+        """Extract candidate records from the chunk using the selected strategy."""
+        if state.strategy == "llm":
+            candidates = self._extract_candidates_with_llm(state.chunk)
+        else:
+            candidates = self._extract_candidates_with_heuristics(state.chunk)
+        state.candidates = candidates[: self.max_records]
+        return state
+
+    def _review_candidates(self, state: ExtractionAgentState) -> ExtractionAgentState:
+        """Review proposed candidates before grounding them into final records."""
+        reviewed: list[ExtractionCandidate] = []
+        for candidate in state.candidates:
+            normalized = normalize_candidate(candidate)
+            has_competitive_signal = any(
+                [
+                    normalized.competitor_name,
+                    normalized.feature_name,
+                    normalized.price,
+                    normalized.price_value is not None,
+                    normalized.advantages,
+                    normalized.disadvantages,
+                ]
+            )
+            if not has_competitive_signal and state.observations.get("looks_like_market_commentary"):
+                logger.info(
+                    "Rejected candidate during agent review due to low competitive-intelligence signal",
+                    extra={
+                        "chunk_id": state.chunk.chunk_id,
+                        "file_name": state.chunk.file_name,
+                        "page_number": state.chunk.page_number,
+                        "candidate": json.dumps(candidate.model_dump(), ensure_ascii=True),
+                    },
+                )
+                continue
+            reviewed.append(normalized)
+
+        state.candidates = reviewed
+        logger.info(
+            "Reviewed extraction candidates",
+            extra={
+                "chunk_id": state.chunk.chunk_id,
+                "file_name": state.chunk.file_name,
+                "page_number": state.chunk.page_number,
+                "reviewed_candidate_count": len(reviewed),
+            },
+        )
+        return state
+
+    def _ground_records(self, state: ExtractionAgentState) -> ExtractionAgentState:
+        """Validate, normalize, and ground extracted candidates."""
+        validated: list[CompetitiveIntelRecord] = []
+        for candidate in state.candidates:
+            record = self._validate_candidate(state.chunk, candidate)
+            if record is not None:
+                validated.append(record)
+
+        state.records = validated
+
+        logger.info(
+            "Completed agent-style chunk extraction",
+            extra={
+                "chunk_id": state.chunk.chunk_id,
+                "file_name": state.chunk.file_name,
+                "page_number": state.chunk.page_number,
+                "strategy": state.strategy,
+                "candidate_count": len(state.candidates),
                 "record_count": len(validated),
             },
         )
-        return validated
+        return state
 
-    def _extract_with_heuristics(self, chunk: ChunkRecord) -> list[CompetitiveIntelRecord]:
+    def _extract_candidates_with_llm(self, chunk: ChunkRecord) -> list[ExtractionCandidate]:
+        """Use the LLM-backed path to extract candidate records."""
+        response = self.llm_client.extract_records(chunk)
+        logger.info(
+            "Proposed extraction candidates with LLM",
+            extra={
+                "chunk_id": chunk.chunk_id,
+                "file_name": chunk.file_name,
+                "page_number": chunk.page_number,
+                "candidate_count": len(response.records),
+            },
+        )
+        return response.records
+
+    def _extract_candidates_with_heuristics(self, chunk: ChunkRecord) -> list[ExtractionCandidate]:
+        """Use the conservative heuristic fallback to extract candidate records."""
         candidates: list[ExtractionCandidate] = []
-
         price_candidate = self._build_price_candidate(chunk)
         if price_candidate is not None:
             candidates.append(price_candidate)
@@ -82,27 +190,20 @@ class ChunkExtractor:
         if feature_candidate is not None:
             candidates.append(feature_candidate)
 
-        validated: list[CompetitiveIntelRecord] = []
-        for candidate in candidates[: self.max_records]:
-            record = self._validate_candidate(chunk, candidate)
-            if record is not None:
-                validated.append(record)
-
         logger.info(
-            "Extracted records with heuristic fallback",
+            "Proposed extraction candidates with heuristic fallback",
             extra={
                 "chunk_id": chunk.chunk_id,
                 "file_name": chunk.file_name,
                 "page_number": chunk.page_number,
-                "record_count": len(validated),
+                "candidate_count": len(candidates),
             },
         )
-        return validated
+        return candidates
 
     def _validate_candidate(self, chunk: ChunkRecord, candidate: ExtractionCandidate) -> CompetitiveIntelRecord | None:
         try:
-            normalized = normalize_candidate(candidate)
-            if normalized.evidence_text not in chunk.text:
+            if candidate.evidence_text not in chunk.text:
                 logger.warning(
                     "Dropping candidate with non-grounded evidence",
                     extra={
@@ -114,7 +215,29 @@ class ChunkExtractor:
                 )
                 return None
 
-            record = build_record_from_candidate(chunk, normalized)
+            if not any(
+                [
+                    candidate.competitor_name,
+                    candidate.feature_name,
+                    candidate.price,
+                    candidate.price_value is not None,
+                    candidate.price_currency,
+                    candidate.advantages,
+                    candidate.disadvantages,
+                ]
+            ):
+                logger.info(
+                    "Dropping extraction candidate with no usable competitive-intelligence fields",
+                    extra={
+                        "chunk_id": chunk.chunk_id,
+                        "file_name": chunk.file_name,
+                        "page_number": chunk.page_number,
+                        "candidate": json.dumps(candidate.model_dump(), ensure_ascii=True),
+                    },
+                )
+                return None
+
+            record = build_record_from_candidate(chunk, candidate)
 
             if record.price_value is not None and record.price_currency is None:
                 record = record.model_copy(update={"ambiguity_flag": True})
@@ -146,8 +269,11 @@ class ChunkExtractor:
         return ExtractionCandidate(
             competitor_name=None,
             feature_name=None,
+            price=None,
             price_value=amount_match.group("value"),
             price_currency=amount_match.group("currency"),
+            advantages=None,
+            disadvantages=None,
             pros=None,
             cons=None,
             evidence_text=evidence_text,
@@ -165,11 +291,17 @@ class ChunkExtractor:
         return ExtractionCandidate(
             competitor_name=None,
             feature_name=feature_name,
+            price=None,
             price_value=None,
             price_currency=None,
+            advantages=None,
+            disadvantages=None,
             pros=None,
             cons=None,
             evidence_text=evidence_text,
             confidence=0.35,
             ambiguity_flag=True,
         )
+
+
+ChunkExtractor = ExtractionAgent

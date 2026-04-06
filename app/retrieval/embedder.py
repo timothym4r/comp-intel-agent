@@ -76,21 +76,24 @@ class OpenAICompatibleEmbedder:
         return self._request_embeddings([text])[0]
 
     def _request_embeddings(self, inputs: list[str]) -> list[list[float]]:
-        if not self.settings.embedding_base_url or not self.settings.embedding_api_key or not self.settings.embedding_model:
+        base_url = self._base_url
+        api_key = self._api_key
+        model = self._model
+        if not base_url or not api_key or not model:
             raise RuntimeError("Embedding provider is not fully configured")
 
         headers = {
-            "Authorization": f"Bearer {self.settings.embedding_api_key}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
         payload = {
-            "model": self.settings.embedding_model,
+            "model": model,
             "input": inputs,
         }
 
         with httpx.Client(timeout=self.settings.request_timeout_seconds) as client:
             response = client.post(
-                f"{self.settings.embedding_base_url.rstrip('/')}/embeddings",
+                f"{base_url.rstrip('/')}/embeddings",
                 headers=headers,
                 json=payload,
             )
@@ -107,10 +110,27 @@ class OpenAICompatibleEmbedder:
         )
         return embeddings
 
+    @property
+    def _base_url(self) -> str | None:
+        return self.settings.embedding_base_url or self.settings.openai_base_url
+
+    @property
+    def _api_key(self) -> str | None:
+        return self.settings.embedding_api_key or self.settings.openai_api_key
+
+    @property
+    def _model(self) -> str | None:
+        return self.settings.embedding_model
+
 
 def build_embedder(settings: Settings) -> EmbeddingProvider:
     """Build the configured embedding provider."""
     provider = settings.embedding_provider.strip().lower()
     if provider == "openai_compatible":
+        if not (settings.embedding_api_key or settings.openai_api_key):
+            logger.warning(
+                "Embedding provider is set to openai_compatible but no API key is configured; falling back to local_hash"
+            )
+            return LocalHashEmbedder(settings.embedding_dimension)
         return OpenAICompatibleEmbedder(settings)
     return LocalHashEmbedder(settings.embedding_dimension)

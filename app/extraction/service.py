@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 from app.core.config import Settings, get_settings
 from app.db.repository import CompetitiveIntelRepository
 from app.extraction.client import ExtractionLlmClient
-from app.extraction.extractor import ChunkExtractor
+from app.extraction.extractor import ExtractionAgent
 from app.extraction.schemas import CompetitiveIntelRecord, ExtractionRunResult
 from app.ingestion.models import ChunkRecord
 
@@ -22,7 +22,7 @@ class ExtractionService:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self.extractor = ChunkExtractor(
+        self.extractor = ExtractionAgent(
             llm_client=ExtractionLlmClient(self.settings),
             max_records=self.settings.extraction_max_records_per_chunk,
         )
@@ -128,5 +128,5 @@ class ExtractionService:
         with NamedTemporaryFile("w", encoding="utf-8", dir=output_path.parent, delete=False) as temp_file:
             temp_path = Path(temp_file.name)
             for record in records:
-                temp_file.write(json.dumps(record.model_dump(), ensure_ascii=True) + "\n")
+                temp_file.write(json.dumps(record.to_public_dict(), ensure_ascii=True) + "\n")
         temp_path.replace(output_path)

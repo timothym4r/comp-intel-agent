@@ -15,12 +15,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["pipeline"])
 
 
-@router.post("/ingest", response_model=IngestResponse, summary="Run PDF ingestion")
+@router.post("/ingest", response_model=IngestResponse, summary="Run document ingestion")
 def ingest_documents(
     payload: IngestRequest | None = None,
     services: ServiceContainer = Depends(get_service_container),
 ) -> IngestResponse:
-    """Run the ingestion pipeline over the configured raw data folder."""
+    """Run the ingestion pipeline over the configured raw PDF and Markdown documents."""
     del payload
     result = services.ingestion.ingest()
     logger.info(

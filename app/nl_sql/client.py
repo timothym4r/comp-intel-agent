@@ -33,9 +33,9 @@ class OpenAICompatibleSqlClient:
     def is_configured(self) -> bool:
         return (
             self.settings.nl_sql_provider.strip().lower() == "openai_compatible"
-            and bool(self.settings.nl_sql_base_url)
-            and bool(self.settings.nl_sql_api_key)
-            and bool(self.settings.nl_sql_model)
+            and bool(self._base_url)
+            and bool(self._api_key)
+            and bool(self._model)
         )
 
     def generate_sql(self, question: str) -> SqlQueryPlan:
@@ -56,19 +56,19 @@ class OpenAICompatibleSqlClient:
 
     def _post_chat_completion(self, context: dict[str, Any]) -> dict[str, Any]:
         payload = {
-            "model": self.settings.nl_sql_model,
+            "model": self._model,
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": context["messages"],
         }
         headers = {
-            "Authorization": f"Bearer {self.settings.nl_sql_api_key}",
+            "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
 
         with httpx.Client(timeout=self.settings.request_timeout_seconds) as client:
             response = client.post(
-                f"{self.settings.nl_sql_base_url.rstrip('/')}/chat/completions",
+                f"{self._base_url.rstrip('/')}/chat/completions",
                 headers=headers,
                 json=payload,
             )
@@ -84,3 +84,15 @@ class OpenAICompatibleSqlClient:
     def _parse_response(self, context: dict[str, Any]) -> SqlQueryPlan:
         content = context["response"]["choices"][0]["message"]["content"]
         return self.output_parser.parse(content)
+
+    @property
+    def _base_url(self) -> str | None:
+        return self.settings.nl_sql_base_url or self.settings.openai_base_url
+
+    @property
+    def _api_key(self) -> str | None:
+        return self.settings.nl_sql_api_key or self.settings.openai_api_key
+
+    @property
+    def _model(self) -> str | None:
+        return self.settings.nl_sql_model or self.settings.openai_model

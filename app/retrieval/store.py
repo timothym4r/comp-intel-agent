@@ -7,6 +7,7 @@ from typing import Any
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
+from chromadb.errors import InvalidArgumentError, NotFoundError
 
 from app.ingestion.models import ChunkRecord
 from app.retrieval.embedder import EmbeddingProvider
@@ -26,23 +27,50 @@ class ChromaChunkStore:
         embedder: EmbeddingProvider,
     ) -> None:
         self.embedder = embedder
+        self.collection_name = collection_name
         self.client = chromadb.PersistentClient(
             path=persist_directory,
             settings=ChromaSettings(anonymized_telemetry=False),
         )
-        self.collection = self.client.get_or_create_collection(name=collection_name)
+        self.collection = self.client.get_or_create_collection(name=self.collection_name)
 
     def upsert_chunks(self, chunks: list[ChunkRecord]) -> int:
         """Upsert chunk records into the vector store."""
         if not chunks:
             return 0
 
-        self.collection.upsert(
-            ids=[chunk.chunk_id for chunk in chunks],
-            documents=[chunk.text for chunk in chunks],
-            embeddings=self.embedder.embed_texts([chunk.text for chunk in chunks]),
-            metadatas=[self._metadata_from_chunk(chunk) for chunk in chunks],
-        )
+        chunk_ids = [chunk.chunk_id for chunk in chunks]
+        documents = [chunk.text for chunk in chunks]
+        embeddings = self.embedder.embed_texts(documents)
+        metadatas = [self._metadata_from_chunk(chunk) for chunk in chunks]
+
+        try:
+            self.collection.upsert(
+                ids=chunk_ids,
+                documents=documents,
+                embeddings=embeddings,
+                metadatas=metadatas,
+            )
+        except InvalidArgumentError as exc:
+            if "expecting embedding with dimension" not in str(exc).lower():
+                raise
+
+            logger.warning(
+                "Recreating Chroma collection after embedding dimension mismatch during reindex",
+                extra={
+                    "collection_name": self.collection_name,
+                    "error": str(exc),
+                    "chunk_count": len(chunks),
+                },
+            )
+            self._recreate_collection()
+            self.collection.upsert(
+                ids=chunk_ids,
+                documents=documents,
+                embeddings=embeddings,
+                metadatas=metadatas,
+            )
+
         logger.info(
             "Upserted chunks into ChromaDB",
             extra={
@@ -51,12 +79,32 @@ class ChromaChunkStore:
         )
         return len(chunks)
 
+    def _recreate_collection(self) -> None:
+        """Drop and recreate the configured collection."""
+        self.client.delete_collection(self.collection_name)
+        self._refresh_collection()
+
     def query(self, query_text: str, top_k: int) -> list[RetrievedChunk]:
         """Retrieve top-k chunk matches for a query."""
-        result = self.collection.query(
-            query_embeddings=[self.embedder.embed_query(query_text)],
-            n_results=top_k,
-        )
+        query_embedding = self.embedder.embed_query(query_text)
+        try:
+            result = self.collection.query(
+                query_embeddings=[query_embedding],
+                n_results=top_k,
+            )
+        except NotFoundError as exc:
+            message = str(exc).lower()
+            if "does not exists" not in message and "does not exist" not in message:
+                raise
+            logger.warning(
+                "Refreshing stale Chroma collection handle before retrying query",
+                extra={"collection_name": self.collection_name, "error": str(exc)},
+            )
+            self._refresh_collection()
+            result = self.collection.query(
+                query_embeddings=[query_embedding],
+                n_results=top_k,
+            )
 
         ids = result.get("ids", [[]])[0]
         documents = result.get("documents", [[]])[0]
@@ -87,6 +135,10 @@ class ChromaChunkStore:
             },
         )
         return matches
+
+    def _refresh_collection(self) -> None:
+        """Refresh the collection handle from the configured name."""
+        self.collection = self.client.get_or_create_collection(name=self.collection_name)
 
     @staticmethod
     def _metadata_from_chunk(chunk: ChunkRecord) -> dict[str, Any]:

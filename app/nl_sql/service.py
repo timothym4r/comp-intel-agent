@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 LIMIT_PATTERN = re.compile(r"\btop\s+(?P<limit>\d+)\b|\blimit\s+(?P<alt_limit>\d+)\b", flags=re.IGNORECASE)
 QUOTED_VALUE_PATTERN = re.compile(r"'([^']+)'|\"([^\"]+)\"")
+ADVANTAGE_PATTERN = re.compile(r"\b(advantage|advantages|strength|strengths)\b", flags=re.IGNORECASE)
+DISADVANTAGE_PATTERN = re.compile(r"\b(disadvantage|disadvantages|weakness|weaknesses)\b", flags=re.IGNORECASE)
 COMPETITOR_FILTER_PATTERN = re.compile(
     r"\b(?:for|about|of)\s+(?P<value>[A-Za-z0-9][A-Za-z0-9 ._-]{1,80})$",
     flags=re.IGNORECASE,
@@ -185,6 +187,54 @@ class NaturalLanguageSqlService:
                     "FROM competitor_insights AS ci "
                     "WHERE ci.feature_name IS NOT NULL "
                     "ORDER BY ci.competitor_name ASC, ci.feature_name ASC "
+                    f"LIMIT {limit}"
+                ),
+            )
+
+        if DISADVANTAGE_PATTERN.search(lowered) and competitor_value:
+            return SqlQueryPlan(
+                generated_sql=(
+                    "SELECT ci.competitor_name, ci.cons AS disadvantages, ci.file_name, ci.page_number, ci.chunk_id "
+                    "FROM competitor_insights AS ci "
+                    "WHERE ci.cons IS NOT NULL "
+                    "AND LOWER(ci.competitor_name) LIKE LOWER(:competitor_name) "
+                    "ORDER BY ci.competitor_name ASC "
+                    f"LIMIT {limit}"
+                ),
+                parameters={"competitor_name": f"%{competitor_value}%"},
+            )
+
+        if DISADVANTAGE_PATTERN.search(lowered):
+            return SqlQueryPlan(
+                generated_sql=(
+                    "SELECT ci.competitor_name, ci.cons AS disadvantages, ci.file_name, ci.page_number, ci.chunk_id "
+                    "FROM competitor_insights AS ci "
+                    "WHERE ci.cons IS NOT NULL "
+                    "ORDER BY ci.competitor_name ASC "
+                    f"LIMIT {limit}"
+                ),
+            )
+
+        if ADVANTAGE_PATTERN.search(lowered) and competitor_value:
+            return SqlQueryPlan(
+                generated_sql=(
+                    "SELECT ci.competitor_name, ci.pros AS advantages, ci.file_name, ci.page_number, ci.chunk_id "
+                    "FROM competitor_insights AS ci "
+                    "WHERE ci.pros IS NOT NULL "
+                    "AND LOWER(ci.competitor_name) LIKE LOWER(:competitor_name) "
+                    "ORDER BY ci.competitor_name ASC "
+                    f"LIMIT {limit}"
+                ),
+                parameters={"competitor_name": f"%{competitor_value}%"},
+            )
+
+        if ADVANTAGE_PATTERN.search(lowered):
+            return SqlQueryPlan(
+                generated_sql=(
+                    "SELECT ci.competitor_name, ci.pros AS advantages, ci.file_name, ci.page_number, ci.chunk_id "
+                    "FROM competitor_insights AS ci "
+                    "WHERE ci.pros IS NOT NULL "
+                    "ORDER BY ci.competitor_name ASC "
                     f"LIMIT {limit}"
                 ),
             )

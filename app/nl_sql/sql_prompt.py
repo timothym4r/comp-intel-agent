@@ -36,6 +36,11 @@ Table: competitor_insights
 - ambiguity_flag
 - created_at
 
+Notes:
+- price is represented by the pair price_value + price_currency
+- advantages are stored in pros
+- disadvantages are stored in cons
+
 Rules:
 - Generate exactly one read-only SQL statement.
 - Use only SELECT or WITH ... SELECT.
